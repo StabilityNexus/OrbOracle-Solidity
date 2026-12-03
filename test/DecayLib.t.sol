@@ -26,8 +26,7 @@ contract DecayLibTest is Test {
         assertApproxEqAbs(DecayLib.decayFactor(HALF_LIFE / 2, HALF_LIFE), 707106781186547524, 1);
         // 2^-0.25 = 0.840896415253714543031...
         assertApproxEqAbs(DecayLib.decayFactor(HALF_LIFE / 4, HALF_LIFE), 840896415253714543, 1);
-        // Reward activity 1 - 2^(-1/60) = 0.011485979647103864... The old straight-line code gave 0.5/60 = 0.008333...,
-        // so a submitter who posts every second now earns about 1.38 times as much.
+        // 1 - 2^(-1/60) = 0.011485979647103864...
         assertApproxEqAbs(DecayLib.activityFactor(1, HALF_LIFE), 11485979647103864, 2);
         // No decay when the half-life is 0.
         assertEq(DecayLib.decayFactor(1000, 0), WAD);
@@ -39,8 +38,7 @@ contract DecayLibTest is Test {
         assertEq(DecayLib.applyDecayBetween(WAD, 500, 100, HALF_LIFE), WAD);
     }
 
-    // With halfLife = 2^64 the fraction of a half-life is elapsed itself, so these hit chosen bits of the
-    // constant table. Expected values are floor(2^200 * 2^(-elapsed / 2^64)), computed to 150 digits.
+    // With halfLife = 2^64 the elapsed time is the table fraction; expected = floor(2^200 * 2^(-elapsed / 2^64)).
     function test_FractionTableMatchesExactPowers() public pure {
         uint256 value = 1 << 200;
         uint256 halfLife = 1 << 64;
@@ -65,7 +63,7 @@ contract DecayLibTest is Test {
         );
     }
 
-    // decay(a) * decay(b) == decay(a + b): the property the aggregation relies on (Oracle.v, lemma decay_add).
+    // decay(a) * decay(b) == decay(a + b), which the aggregation relies on.
     function testFuzz_DecayIsMultiplicative(uint256 value, uint256 a, uint256 b, uint256 halfLife) public pure {
         value = bound(value, 0, 1e30);
         halfLife = bound(halfLife, 1, 30 days);
@@ -149,7 +147,7 @@ contract OracleDecayTest is Test {
         oracle.submitValue(value);
     }
 
-    // Scenario from issue #25: Alice says 10000, Bob says 100 in between, then Alice corrects herself to 100.
+    // Feed after alice replaces 10000 with 100 while bob submits 100 in between.
     function _feedAfterCorrection(uint256 bobSubmissions) internal returns (uint256) {
         _stake(alice, 100e18);
         _stake(bob, 1e18);
@@ -201,7 +199,7 @@ contract OracleDecayTest is Test {
         assertApproxEqRel(oracle.readValue(), 100e18, 1e6);
     }
 
-    // Found by fuzzing: rounding left decayedQ below the big submitter's own decayed weight and submitValue panicked.
+    // Rounding can leave decayedQ below the submitter's own decayed weight; submitValue must not underflow.
     function test_ResubmissionDoesNotUnderflowAfterDustSubmission() public {
         Oracle o = new Oracle(address(this), "Test", "Test feed", address(token), 2650, 50_000, 1, 1, 100, 0, 5);
         address big = makeAddr("big");
@@ -231,10 +229,7 @@ contract OracleDecayTest is Test {
         assertApproxEqAbs(o.readValue(), 3e18, 1);
     }
 
-    // Found by a break-it review: with the fraction rounded per call, the steps that decay the total weight added up
-    // to slightly less decay than the one step used for the whale's own weight, so ~1e8 wei of the whale's old
-    // weight stayed in the total at its old price after the whale replaced its value. The whale keeps 1e9 wei so
-    // the stored 1-wei-rounded price stays precise enough to check the feed right after its correction.
+    // After a resubmit none of the whale's old weight may stay in the total at its old price.
     function test_NoPhantomWeightAfterWhaleResubmits() public {
         Oracle o = new Oracle(address(this), "Test", "Test feed", address(token), 1000, 50_000, 1, 1, 100, 0, 5);
         address whale = makeAddr("whale");
@@ -261,13 +256,13 @@ contract OracleDecayTest is Test {
             o.submitValue(100e18);
         }
         vm.prank(whale);
-        o.withdrawTokens(1e27 - 1e9);
+        o.withdrawTokens(1e27 - 1e9); // 1e9 wei left keeps the rounded price precise enough to check
         t += 7;
         vm.warp(t);
         vm.prank(whale);
         o.submitValue(100e18);
 
-        // Everyone's latest price is 100. A leftover of the whale's old weight at 678 would pull the feed up.
+        // Every latest value is 100, so any leftover old weight would show here.
         assertApproxEqRel(o.readValue(), 100e18, 1e11);
         vm.prank(honest);
         o.submitValue(100e18);
@@ -291,8 +286,8 @@ contract OracleDecayTest is Test {
         }
     }
 
-    // Fuzzing found these inputs. On main submitValue panics here with 0x11 (the underflow from issue #25).
-    function test_SubmissionsDoNotRevertOnMainUnderflowCase() public {
+    // Very uneven stakes and gaps; rounding must not make submitValue revert.
+    function test_SubmissionsDoNotRevertWithUnevenStakes() public {
         testFuzz_SubmissionsNeverRevert(
             [uint256(41), 999999999999999999000000000, 17736],
             [uint256(4743), 600, 488281250000000, 7629394531250, 12112, 4108, 2573, 1000000000],

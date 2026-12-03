@@ -30,7 +30,7 @@ contract OracleValueBandTest is Test {
         oracle = _newOracleWithPrice(1_000_000e18);
     }
 
-    // Honest stakes `honestStake` and submits PRICE. The attacker stakes 1 wei. Both locks have passed.
+    // Honest stakes `honestStake` and submits PRICE; the attacker stakes 1 wei; both locks have passed.
     function _newOracleWithPrice(uint256 honestStake) internal returns (Oracle o) {
         // owner, name, description, token, halfLife, q, depositLock, withdrawalLock, rewardBps, gamma, sampleSize
         o = new Oracle(address(this), "ETH/USD", "Test feed", address(token), HALF_LIFE, 50_000, LOCK, LOCK, 100, 0, 5);
@@ -124,8 +124,7 @@ contract OracleValueBandTest is Test {
         assertEq(oracle.readValue(), PRICE * 50);
     }
 
-    // The live Sepolia feed has 105e15 wei deposited and was idle for weeks. The old weight has decayed away,
-    // so a 1 wei submitter is almost the whole decayed weight. Deposits do not decay, so its band stays tiny.
+    // On an idle low-stake feed old weight decays away but deposits do not, so 1 wei still cannot move it.
     function test_IdleLowStakeFeedCannotBeWalkedAway() public {
         Oracle o = _newOracleWithPrice(105e15);
         vm.warp(vm.getBlockTimestamp() + 70 days);
@@ -149,7 +148,7 @@ contract OracleValueBandTest is Test {
         assertEq(o.readValue(), PRICE * 5);
     }
 
-    // The division composed oracle no longer drops to zero and reverts after a dust outlier.
+    // A dust outlier must not push a division composed oracle to zero.
     function test_ComposedOracleSurvivesADustOutlier() public {
         Oracle base =
             new Oracle(address(this), "USD/EUR", "Test feed", address(token), HALF_LIFE, 50_000, LOCK, LOCK, 100, 0, 5);
@@ -172,7 +171,7 @@ contract OracleValueBandTest is Test {
         assertApproxEqRel(oracle.readValue(), PRICE, 1e6);
     }
 
-    // Same on the low stake feed.
+    // Same on an idle low-stake feed.
     function testFuzz_DustCannotMoveAnIdleLowStakeFeed(uint256 value, uint256 idle) public {
         Oracle o = _newOracleWithPrice(105e15);
         vm.warp(vm.getBlockTimestamp() + bound(idle, 0, 365 days));
@@ -181,9 +180,7 @@ contract OracleValueBandTest is Test {
         assertApproxEqRel(o.readValue(), PRICE, 1e6);
     }
 
-    // If a tiny stake gets in first with a huge value, the main staker can still walk it back one submit per half
-    // life. It takes 67 submits here because each resubmit leaves part of the old value behind (the decay issue #25).
-    // Before the overflow guard the band math itself overflowed here and every honest submit reverted.
+    // A huge first value from a tiny stake can be walked back by the main staker, one submit per half life.
     function test_ColdStartOutlierCanBeWalkedBack() public {
         Oracle o =
             new Oracle(address(this), "New", "Test feed", address(token), HALF_LIFE, 50_000, LOCK, LOCK, 100, 0, 5);
@@ -204,8 +201,7 @@ contract OracleValueBandTest is Test {
         assertLt(steps, 100);
     }
 
-    // The band math never panics, even for the largest values. A submit either works or reverts with
-    // ValueOutOfRange.
+    // The band math must not overflow: a submit either works or reverts with ValueOutOfRange.
     function testFuzz_BandMathNeverOverflows(uint256 first, uint256 next) public {
         Oracle o =
             new Oracle(address(this), "New", "Test feed", address(token), HALF_LIFE, 50_000, LOCK, LOCK, 100, 0, 5);
@@ -213,7 +209,7 @@ contract OracleValueBandTest is Test {
         _stake(o, attacker, 1);
         vm.warp(vm.getBlockTimestamp() + LOCK + 1);
         _submit(o, attacker, first);
-        next = bound(next, 0, 1e58); // larger values overflow newValue * w further down, as on main
+        next = bound(next, 0, 1e58); // larger values overflow newValue * w later in submitValue
 
         vm.prank(honest);
         try o.submitValue(next) {}

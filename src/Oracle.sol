@@ -127,7 +127,8 @@ contract Oracle is Ownable, ReentrancyGuard {
         uint256 newP = numerator / newQ; 
         
         uint256 rewardPool = (address(this).balance * REWARD_BPS) / DENOMINATOR;                     // Portion of balance reserved for rewards
-        uint256 rewardToSubmitter = calculateReward(rewardPool, w, timeSinceUser, newQ);
+        // Pay by share of deposits, not of decayed weight: decayed weight falls to about zero on a quiet feed.
+        uint256 rewardToSubmitter = calculateReward(rewardPool, w, timeSinceUser, totalDepositedTokens);
         if (rewardToSubmitter > 0) {
             (bool ok, ) = msg.sender.call{value: rewardToSubmitter}("");
             if (!ok) revert RewardTransferFailed();
